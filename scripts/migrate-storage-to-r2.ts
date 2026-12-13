@@ -97,6 +97,10 @@ function parseStorageUrl(url: string): { bucket: string; objectPath: string } | 
 }
 
 async function downloadOriginal(url: string): Promise<Buffer> {
+  // Relative paths (e.g. /images/dishes/2.png) are static files in the repo's public/ folder
+  if (url.startsWith("/")) {
+    return fs.readFileSync(path.resolve("public", "." + url));
+  }
   const res = await fetch(url);
   if (res.ok) return Buffer.from(await res.arrayBuffer());
 
@@ -124,11 +128,13 @@ async function migrateDish(dish: Dish): Promise<{ url: string; bytesBefore: numb
   const tiles = await buildTiles(original);
   const tileBytes = tiles.reduce((n, t) => n + t.regular.length + t.blurred.length, 0);
 
+  // Static repo images keep their path; only their tiles move to R2
+  const isStatic = dish.image_url!.startsWith("/");
   const key = `dishes/${crypto.createHash("md5").update(webp).digest("hex")}.webp`;
-  let url = key;
+  let url = isStatic ? dish.image_url! : key;
 
   if (!DRY_RUN) {
-    url = await r2Put(key, webp, "image/webp");
+    if (!isStatic) url = await r2Put(key, webp, "image/webp");
     for (const t of tiles) {
       await r2Put(tileKey(dish.id, t.index, false), t.regular, "image/jpeg");
       await r2Put(tileKey(dish.id, t.index, true), t.blurred, "image/jpeg");
@@ -143,11 +149,7 @@ function sqlEscape(s: string) {
 }
 
 async function main() {
-  // Only images hosted on Supabase Storage need migrating; relative paths
-  // (e.g. /images/dishes/2.png) are static files served from the repo.
-  const dishes = (await loadDishes()).filter(
-    (d) => d.image_url && /^https?:\/\//.test(d.image_url)
-  );
+  const dishes = (await loadDishes()).filter((d) => d.image_url);
   const progress = loadProgress();
   const r2Base = (process.env.NEXT_PUBLIC_R2_PUBLIC_URL || "").replace(/\/+$/, "");
 
@@ -195,7 +197,7 @@ async function main() {
   // SQL for the Supabase SQL editor
   const sql = [
     "begin;",
-    ...entries.map(
+    ...entries.filter(([, v]) => /^https?:/.test(v.url)).map(
       ([id, v]) => `update dishes set image_url = '${sqlEscape(v.url)}' where id = ${Number(id)};`
     ),
     "commit;",
