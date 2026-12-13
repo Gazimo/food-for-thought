@@ -14,6 +14,15 @@ const nextConfig = {
         port: '',
         pathname: '/storage/v1/object/public/**',
       },
+      // Cloudflare R2 public bucket (dish images)
+      { protocol: 'https', hostname: '*.r2.dev', pathname: '/**' },
+      ...(process.env.NEXT_PUBLIC_R2_PUBLIC_URL
+        ? [{
+            protocol: 'https',
+            hostname: new URL(process.env.NEXT_PUBLIC_R2_PUBLIC_URL).hostname,
+            pathname: '/**',
+          }]
+        : []),
     ],
     // Optimize image sizes and quality to reduce transformations
     formats: ['image/webp', 'image/avif'],

@@ -1,5 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import crypto from "crypto";
+import sharp from "sharp";
+import { r2Put } from "../lib/r2";
 import { createDefaultImageGenerator, ImageGenerator } from "./imageGenerators";
 
 interface DishImageData {
@@ -33,7 +35,7 @@ class DishImageService {
   }
 
   /**
-   * Generate an image for a dish using DALL-E 3 and upload to Supabase
+   * Generate an image for a dish using DALL-E 3 and upload to R2
    */
   async generateDishImage(
     dishData: DishImageData
@@ -106,48 +108,31 @@ class DishImageService {
   }
 
   /**
-   * Upload image to Supabase Storage
+   * Download the generated image, convert to WebP (max 1536px wide) and upload to R2.
+   * Kept under its old name so callers don't change.
    */
   private async uploadImageToSupabase(
     imageUrl: string
   ): Promise<{ filename: string; publicUrl: string }> {
-    try {
-      // Download the image
-      const response = await fetch(imageUrl);
-      if (!response.ok) {
-        throw new Error(`Failed to download image: ${response.statusText}`);
-      }
-
-      const arrayBuffer = await response.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
-
-      // Generate MD5 hash for filename (matching your existing naming pattern)
-      const hash = crypto.createHash("md5").update(buffer).digest("hex");
-      const filename = `${hash}.png`;
-
-      // Upload to Supabase Storage
-      const { error } = await this.supabase.storage
-        .from("dish-images-v2")
-        .upload(filename, buffer, {
-          contentType: "image/png",
-          upsert: true,
-        });
-
-      if (error) {
-        throw new Error(`Failed to upload to Supabase: ${error.message}`);
-      }
-
-      // Get public URL
-      const {
-        data: { publicUrl },
-      } = this.supabase.storage.from("dish-images-v2").getPublicUrl(filename);
-
-      console.log(`💾 Image saved as: ${filename}`);
-      return { filename, publicUrl };
-    } catch (error) {
-      console.error("💥 Failed to upload image to Supabase:", error);
-      throw error;
+    const response = await fetch(imageUrl);
+    if (!response.ok) {
+      throw new Error(`Failed to download image: ${response.statusText}`);
     }
+    const original = Buffer.from(await response.arrayBuffer());
+
+    const buffer = await sharp(original)
+      .resize({ width: 1536, withoutEnlargement: true })
+      .webp({ quality: 82 })
+      .toBuffer();
+
+    const hash = crypto.createHash("md5").update(buffer).digest("hex");
+    const filename = `dishes/${hash}.webp`;
+
+    const publicUrl = await r2Put(filename, buffer, "image/webp");
+    console.log(
+      `💾 Image saved to R2 as ${filename} (${Math.round(buffer.length / 1024)} KB)`
+    );
+    return { filename, publicUrl };
   }
 
   /**

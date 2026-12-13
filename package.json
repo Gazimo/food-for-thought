@@ -15,7 +15,8 @@
     "fix-tiles": "tsx scripts/pregenerate-tiles.ts force-regenerate",
     "regenerate-dish-67": "tsx scripts/regenerate-dish-67.ts",
     "monitor-optimization": "tsx scripts/monitor-optimization.ts",
-    "daily-generate": "tsx scripts/daily-generate.ts"
+    "daily-generate": "tsx scripts/daily-generate.ts",
+    "migrate-to-r2": "tsx scripts/migrate-storage-to-r2.ts"
   },
   "dependencies": {
     "@google/genai": "^2.6.0",
@@ -26,6 +27,7 @@
     "@supabase/supabase-js": "^2.50.0",
     "@tanstack/react-query": "^5.80.6",
     "@tanstack/react-query-devtools": "^5.80.6",
+    "aws4fetch": "^1.0.20",
     "canvas-confetti": "^1.9.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

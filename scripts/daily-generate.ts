@@ -9,6 +9,8 @@ import DishImageService from "../src/services/dishImageService";
 import { getCountryCoordsMap } from "../src/utils/countries";
 import { sampleCountriesWeighted } from "../src/data/continentGroups";
 import { proposeDishCandidates } from "./agents/propose-dish";
+import { r2Put, tileKey } from "../src/lib/r2";
+import { buildTiles } from "../src/lib/tiles";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -391,6 +393,7 @@ async function main() {
   const ai = new AIService();
   const imageService = new DishImageService();
   let successCount = 0;
+  let tileFailures = 0;
   let spent = 0;
   let nextReleaseDate = await getNextReleaseDate(supabase);
 
@@ -506,6 +509,7 @@ async function main() {
           console.log("✅ Tiles generated successfully");
         } catch (e) {
           console.error("❌ Failed to generate tiles:", e);
+          tileFailures++;
         }
       }
 
@@ -530,97 +534,32 @@ async function main() {
   console.log(`\n${"=".repeat(60)}`);
   console.log(`🎉 Generation complete! ${successCount}/${candidatesToGenerate.length} dishes saved.`);
   console.log(`💰 Total spent: $${spent.toFixed(2)}`);
+
+  // Fail the GitHub Action loudly instead of "succeeding" with nothing saved
+  if (candidatesToGenerate.length > 0 && successCount === 0) {
+    console.error("💥 No dishes were saved this run.");
+    process.exit(1);
+  }
+  if (tileFailures > 0) {
+    console.error(`💥 Tile generation failed for ${tileFailures} dish(es).`);
+    process.exit(1);
+  }
 }
 
-// Tile generation helper
+// Tile generation helper — tiles are stored in R2
 async function generateTiles(
-  supabase: any,
+  _supabase: any,
   dishId: number,
   imageUrl: string
 ): Promise<void> {
-  const { default: Sharp } = await import("sharp");
-
   const imageResponse = await fetch(imageUrl);
   if (!imageResponse.ok) throw new Error(`Failed to fetch image: ${imageUrl}`);
   const imageBuffer = Buffer.from(await imageResponse.arrayBuffer());
 
-  const image = (Sharp as any)(imageBuffer);
-  const metadata = await image.metadata();
-  if (!metadata.width || !metadata.height)
-    throw new Error("Invalid image metadata");
-
-  const targetAspectRatio = 3 / 2;
-  const currentAspectRatio = metadata.width / metadata.height;
-  const aspectMatches = Math.abs(currentAspectRatio - targetAspectRatio) < 0.01;
-
-  let baseImage: any;
-  let resizeWidth: number;
-  let resizeHeight: number;
-
-  if (aspectMatches) {
-    // Source is already 3:2 (Imagen 4 Ultra path) — tile directly, no resize.
-    resizeWidth = metadata.width;
-    resizeHeight = metadata.height;
-    baseImage = image;
-  } else {
-    // Source is square (DALL-E 3 fallback) — keep the historical fit-crop path.
-    if (currentAspectRatio > targetAspectRatio) {
-      resizeHeight = metadata.height;
-      resizeWidth = Math.round(resizeHeight * targetAspectRatio);
-    } else {
-      resizeWidth = metadata.width;
-      resizeHeight = Math.round(resizeWidth / targetAspectRatio);
-    }
-    baseImage = image.resize(resizeWidth, resizeHeight, {
-      fit: "cover",
-      position: "center",
-    });
-  }
-
-  const cols = 3;
-  const rows = 2;
-  for (let tileIndex = 0; tileIndex < 6; tileIndex++) {
-    const row = Math.floor(tileIndex / cols);
-    const col = tileIndex % cols;
-    const tileWidth = Math.floor(resizeWidth / cols);
-    const tileHeight = Math.floor(resizeHeight / rows);
-    const left = col * tileWidth;
-    const top = row * tileHeight;
-    const actualWidth = col === cols - 1 ? resizeWidth - left : tileWidth;
-    const actualHeight = row === rows - 1 ? resizeHeight - top : tileHeight;
-
-    const regularTileBuffer = await baseImage
-      .clone()
-      .extract({ left, top, width: actualWidth, height: actualHeight })
-      .jpeg({ quality: 92, progressive: false })
-      .toBuffer();
-
-    const blurredTileBuffer = await baseImage
-      .clone()
-      .extract({ left, top, width: actualWidth, height: actualHeight })
-      .blur(40)
-      .modulate({ brightness: 0.8, saturation: 0.6 })
-      .jpeg({ quality: 40 })
-      .toBuffer();
-
-    const filenameRegular = `tiles/${dishId}/regular-${tileIndex}.jpg`;
-    const filenameBlurred = `tiles/${dishId}/blurred-${tileIndex}.jpg`;
-
-    const { error: upErr1 } = await supabase.storage
-      .from("dish-tiles")
-      .upload(filenameRegular, regularTileBuffer, {
-        contentType: "image/jpeg",
-        upsert: true,
-      });
-    if (upErr1) throw new Error(upErr1.message);
-
-    const { error: upErr2 } = await supabase.storage
-      .from("dish-tiles")
-      .upload(filenameBlurred, blurredTileBuffer, {
-        contentType: "image/jpeg",
-        upsert: true,
-      });
-    if (upErr2) throw new Error(upErr2.message);
+  const tiles = await buildTiles(imageBuffer);
+  for (const t of tiles) {
+    await r2Put(tileKey(dishId, t.index, false), t.regular, "image/jpeg");
+    await r2Put(tileKey(dishId, t.index, true), t.blurred, "image/jpeg");
   }
 }
 

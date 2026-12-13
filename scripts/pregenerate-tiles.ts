@@ -2,6 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import dotenv from "dotenv";
 import sharp from "sharp";
 import type { Database } from "../src/types/database";
+import { r2Exists, r2Put, tileKey } from "../src/lib/r2";
 
 // Load environment variables from .env.local and .env files
 dotenv.config({ path: ".env.local" });
@@ -182,7 +183,7 @@ class TilePregeneration {
         `📊 Tile ${tileIndex} sizes: regular=${regularTileBuffer.length} bytes, blurred=${blurredTileBuffer.length} bytes`
       );
 
-      // Upload tiles to Supabase
+      // Upload tiles to R2
       await this.uploadTile(dish.id, tileIndex, regularTileBuffer, false);
       await this.uploadTile(dish.id, tileIndex, blurredTileBuffer, true);
 
@@ -196,31 +197,19 @@ class TilePregeneration {
     buffer: Buffer,
     isBlurred: boolean
   ) {
-    const prefix = isBlurred ? "blurred" : "regular";
-    const filename = `tiles/${dishId}/${prefix}-${tileIndex}.jpg`;
-
-    const { error } = await this.supabase.storage
-      .from("dish-tiles")
-      .upload(filename, buffer, {
-        contentType: "image/jpeg",
-        upsert: true,
-      });
-
-    if (error) {
-      throw new Error(`Failed to upload tile: ${error.message}`);
-    }
+    await r2Put(tileKey(dishId, tileIndex, isBlurred), buffer, "image/jpeg");
   }
 
   private async checkExistingTiles(dishId: number): Promise<string[]> {
-    const { data, error } = await this.supabase.storage
-      .from("dish-tiles")
-      .list(`tiles/${dishId}/`);
-
-    if (error) {
-      return [];
+    const names: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      for (const blurred of [false, true]) {
+        if (await r2Exists(tileKey(dishId, i, blurred))) {
+          names.push(`${blurred ? "blurred" : "regular"}-${i}.jpg`);
+        }
+      }
     }
-
-    return data?.map((file) => file.name) || [];
+    return names;
   }
 
   async createTilesBucket() {
@@ -277,32 +266,10 @@ class TilePregeneration {
     console.log("🎉 Tile regeneration completed!");
   }
 
-  private async deleteExistingTiles(dishId: number) {
-    const { data: existingFiles } = await this.supabase.storage
-      .from("dish-tiles")
-      .list(`tiles/${dishId}/`);
-
-    if (existingFiles && existingFiles.length > 0) {
-      const filesToDelete = existingFiles.map(
-        (file) => `tiles/${dishId}/${file.name}`
-      );
-
-      const { error } = await this.supabase.storage
-        .from("dish-tiles")
-        .remove(filesToDelete);
-
-      if (error) {
-        console.warn(
-          `Warning: Could not delete existing tiles for dish ${dishId}:`,
-          error.message
-        );
-      } else {
-        console.log(
-          `🗑️  Deleted ${filesToDelete.length} existing tiles for dish ${dishId}`
-        );
-      }
-    }
+  private async deleteExistingTiles(_dishId: number) {
+    // Tiles live in R2 now; uploads overwrite in place, nothing to delete.
   }
+
 }
 
 // Main execution
@@ -318,7 +285,7 @@ async function main() {
       await service.pregenerateTilesForAllDishes();
       break;
     case "full":
-      await service.createTilesBucket();
+      // Tiles are stored in R2 now; no Supabase bucket needed.
       await service.pregenerateTilesForAllDishes();
       break;
     case "force-regenerate":

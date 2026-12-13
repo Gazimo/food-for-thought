@@ -2,6 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import type { NextApiRequest, NextApiResponse } from "next";
 import sharp from "sharp";
 import type { Database } from "../../types/database";
+import { r2GetPublic } from "../../lib/r2";
 
 export default async function handler(
   req: NextApiRequest,
@@ -21,15 +22,10 @@ export default async function handler(
 
     // Try to fetch pre-generated tile first
     const tileFilename = `tiles/${dishId}/regular-${tileIndex}.jpg`;
-    const { data: tileData, error: tileError } = await supabase.storage
-      .from("dish-tiles")
-      .download(tileFilename);
+    const pregenerated = await r2GetPublic(tileFilename);
 
-    if (!tileError && tileData) {
+    if (pregenerated) {
       console.log(`✅ Serving pre-generated tile: ${tileFilename}`);
-
-      // Convert blob to buffer
-      const tileBuffer = Buffer.from(await tileData.arrayBuffer());
 
       // Set aggressive caching headers for pre-generated tiles
       res.setHeader("Cache-Control", "public, max-age=2592000, immutable"); // 30 days
@@ -37,7 +33,7 @@ export default async function handler(
       res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("X-Frame-Options", "DENY");
 
-      return res.send(tileBuffer);
+      return res.send(pregenerated);
     }
 
     // Fallback to on-demand generation if pre-generated tile not found
