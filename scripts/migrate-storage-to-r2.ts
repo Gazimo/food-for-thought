@@ -143,7 +143,11 @@ function sqlEscape(s: string) {
 }
 
 async function main() {
-  const dishes = (await loadDishes()).filter((d) => d.image_url);
+  // Only images hosted on Supabase Storage need migrating; relative paths
+  // (e.g. /images/dishes/2.png) are static files served from the repo.
+  const dishes = (await loadDishes()).filter(
+    (d) => d.image_url && /^https?:\/\//.test(d.image_url)
+  );
   const progress = loadProgress();
   const r2Base = (process.env.NEXT_PUBLIC_R2_PUBLIC_URL || "").replace(/\/+$/, "");
 
