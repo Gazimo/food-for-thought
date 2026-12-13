@@ -7,6 +7,10 @@ on:
         description: "Dry run (download + convert only, no uploads)"
         type: boolean
         default: true
+      apply_db:
+        description: "Also update dishes.image_url via the API"
+        type: boolean
+        default: false
       csv_path:
         description: "Optional: path to a dishes CSV (id,image_url) committed to the repo, if the API is blocked"
         type: string
@@ -43,7 +47,7 @@ jobs:
           EOF
 
       - name: Run migration
-        run: pnpm migrate-to-r2 ${{ inputs.dry_run && '--dry-run' || '' }} ${{ inputs.csv_path && format('--csv {0}', inputs.csv_path) || '' }}
+        run: pnpm migrate-to-r2 ${{ inputs.dry_run && '--dry-run' || '' }} ${{ inputs.csv_path && format('--csv {0}', inputs.csv_path) || '' }} ${{ inputs.apply_db && '--apply-db' || '' }}
 
       - name: Upload SQL + progress
         if: always()
